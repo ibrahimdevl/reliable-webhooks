@@ -10,6 +10,6 @@ scrape_configs:
       type: Bearer
       credentials_file: /run/secrets/metrics_token
     static_configs:
-      - targets: [host.docker.internal:8080]
+      - targets: [app:8080]
         labels:
           application: reliable-webhooks

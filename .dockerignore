@@ -1,0 +1,13 @@
+.git
+.github
+.kiro
+.idea
+.vscode
+target
+.demo
+.env
+.env.*
+observability/prometheus/metrics-token
+*.iml
+*.log
+.DS_Store

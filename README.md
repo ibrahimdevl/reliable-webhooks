@@ -53,32 +53,50 @@ Delivery is **at least once**. A receiver can accept a request immediately befor
 - Testcontainers
 - springdoc-openapi
 
-## Local development
+## Quick start: free local demo
 
-Start PostgreSQL:
+Requirements: Docker Compose, `curl`, `jq`, and `openssl`.
 
-```bash
-docker compose up -d
-```
-
-Generate local security secrets and run the application:
+Run the complete containerized demo:
 
 ```bash
-export WEBHOOKS_API_KEY_PEPPER="$(openssl rand -base64 48)"
-export WEBHOOKS_ADMIN_TOKEN="$(openssl rand -hex 32)"
-export WEBHOOKS_METRICS_TOKEN="$(openssl rand -hex 32)"
-mvn spring-boot:run
+./scripts/demo.sh
 ```
 
-`WEBHOOKS_API_KEY_PEPPER` protects stored API-key hashes and is required. Changing it invalidates existing keys. `WEBHOOKS_METRICS_TOKEN` protects Prometheus scraping. Keep all three values in a secret manager outside local development.
+The script generates mode-`0600` local credentials, builds the non-root application and demo receiver images, starts PostgreSQL, provisions a project and endpoint, verifies an HMAC-signed delivery, checks persisted attempt history, and confirms idempotent replay. It never prints credentials or signing secrets.
 
-The database configuration can be overridden with `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`.
+Keep the full observability stack running for review:
 
-OpenAPI UI: <http://localhost:8080/docs>
+```bash
+./scripts/demo.sh --observability --keep
+```
 
-Health endpoint: <http://localhost:8080/actuator/health>
+Local URLs:
 
-Private, loopback, link-local, and multicast webhook targets are rejected by default. For local development only, set `WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS=true`. Production deployments should also enforce outbound network restrictions at the infrastructure layer.
+- API and Swagger UI: <http://localhost:8080/docs>
+- Liveness: <http://localhost:8080/actuator/health/liveness>
+- Readiness: <http://localhost:8080/actuator/health/readiness>
+- Demo receiver: <http://localhost:8090/status>
+- Grafana: <http://localhost:3000>
+- Prometheus: <http://localhost:9090>
+
+Cleanup:
+
+```bash
+./scripts/cleanup-demo.sh
+```
+
+Generated credentials remain under ignored `.demo/` files and must never be committed. Private webhook targets are enabled only for the local demo receiver. Production deployments must keep private-target protection enabled and enforce network egress policy.
+
+## Manual local development
+
+Copy `.env.example` to `.env`, replace every placeholder with a random value, and run:
+
+```bash
+docker compose --env-file .env up --build --wait
+```
+
+To run from Maven instead, start only PostgreSQL and export the required database and security variables before `mvn spring-boot:run`.
 
 ## API walkthrough
 
@@ -243,6 +261,25 @@ To verify a request:
 
 Delivery settings are configurable under `webhooks.delivery` or through the environment variables documented in `application.yaml`.
 
+## Container releases
+
+Stable tags such as `v0.1.0` trigger the release workflow. It verifies the source, builds a non-root image, blocks unresolved critical vulnerabilities, runs the full containerized smoke test, publishes versioned tags to GitHub Container Registry, and creates a GitHub release with a Trivy report, CycloneDX SBOM, image digest, and checksums.
+
+```bash
+docker pull ghcr.io/ibrahimdevl/reliable-webhooks:0.1.0
+docker pull ghcr.io/ibrahimdevl/reliable-webhooks@sha256:REPLACE_WITH_RELEASE_DIGEST
+```
+
+Use immutable digests for deployment and rollback. The first package publication may require the repository owner to set the GHCR package visibility to public in GitHub package settings.
+
+## Project documentation
+
+- [Architecture and delivery guarantees](docs/architecture.md)
+- [Local and production deployment](docs/deployment.md)
+- [Operations and rollback runbook](docs/runbook.md)
+- [Portfolio recording guide](docs/recording-guide.md)
+- [Postman collection](postman/reliable-webhooks.postman_collection.json)
+
 ## Testing
 
 Run the complete test suite:
@@ -252,6 +289,14 @@ mvn verify
 ```
 
 The suite includes cryptographic unit tests, API authentication and project-isolation tests, concurrent idempotency tests, an in-process HTTP receiver, and PostgreSQL integration tests for delivery state and concurrent claiming. Docker is required for Testcontainers tests; those tests run in GitHub Actions and skip when Docker is unavailable locally.
+
+Run the release-path smoke test with:
+
+```bash
+./scripts/demo.sh --ci
+```
+
+Pull requests also validate Compose and Postman files, build the hardened image, verify its non-root user, scan it with Trivy, and run the complete API-to-receiver demo.
 
 ## Roadmap
 

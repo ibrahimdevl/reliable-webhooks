@@ -4,9 +4,9 @@ services:
     environment:
       POSTGRES_DB: reliable_webhooks
       POSTGRES_USER: webhooks
-      POSTGRES_PASSWORD: webhooks
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U webhooks -d reliable_webhooks"]
       interval: 5s
@@ -15,14 +15,73 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
 
+  app:
+    image: ${APP_IMAGE:-reliable-webhooks:local}
+    build:
+      context: .
+      args:
+        VERSION: ${APP_VERSION:-local}
+        REVISION: ${APP_REVISION:-development}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/reliable_webhooks
+      DATABASE_USERNAME: webhooks
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      WEBHOOKS_API_KEY_PEPPER: ${WEBHOOKS_API_KEY_PEPPER:?Set WEBHOOKS_API_KEY_PEPPER}
+      WEBHOOKS_ADMIN_TOKEN: ${WEBHOOKS_ADMIN_TOKEN:?Set WEBHOOKS_ADMIN_TOKEN}
+      WEBHOOKS_METRICS_TOKEN: ${WEBHOOKS_METRICS_TOKEN:?Set WEBHOOKS_METRICS_TOKEN}
+      WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS: ${WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS:-false}
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local-compose}
+    ports:
+      - "127.0.0.1:8080:8080"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 45s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 6
+
+  demo-receiver:
+    build:
+      context: ./demo
+    profiles: [demo]
+    ports:
+      - "127.0.0.1:8090:8090"
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   prometheus:
     image: prom/prometheus:v3.16.0
     profiles: [observability]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      app:
+        condition: service_healthy
     ports:
       - "127.0.0.1:9090:9090"
     secrets:
