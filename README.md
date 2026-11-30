@@ -1,5 +1,7 @@
 # Reliable Webhooks
 
+[![CI](https://github.com/ibrahimdevl/reliable-webhooks/actions/workflows/ci.yml/badge.svg)](https://github.com/ibrahimdevl/reliable-webhooks/actions/workflows/ci.yml)
+
 A Java and Spring Boot service for registering webhook endpoints and delivering events reliably.
 
 ## Features
@@ -149,6 +151,16 @@ To verify a request:
 - Default backoff: 5 seconds, doubling up to 5 minutes, with 20% jitter
 
 Delivery settings are configurable under `webhooks.delivery` or through the environment variables documented in `application.yaml`.
+
+## Testing
+
+Run the complete test suite:
+
+```bash
+mvn verify
+```
+
+The suite includes deterministic unit tests for signatures and retry timing, an in-process HTTP receiver test, and PostgreSQL integration tests for state transitions and concurrent claiming. Docker is required for the Testcontainers tests; those tests are skipped when Docker is unavailable locally and run in GitHub Actions.
 
 ## Roadmap
 
