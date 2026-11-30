@@ -14,6 +14,9 @@ A Java and Spring Boot service for registering webhook endpoints and delivering 
 - Sign outgoing requests with HMAC-SHA256
 - Retry transient failures with exponential backoff and jitter
 - Recover work when a worker lease expires
+- Export low-cardinality Prometheus metrics and OpenTelemetry traces
+- Emit structured JSON logs with trace and span correlation
+- Provision a Grafana delivery-operations dashboard
 - Manage the PostgreSQL schema with Flyway
 - Expose secured OpenAPI documentation and public health endpoints
 
@@ -28,6 +31,7 @@ src/main/java/dev/ibrahim/webhooks
 ├── endpoint     # Project-owned webhook endpoints
 ├── event        # Idempotent event publishing and inspection
 ├── delivery     # Claiming, HTTP delivery, signatures, retries, and history
+├── observability # Metrics, traces, queue gauges, and telemetry contracts
 └── shared       # Shared validation, configuration, and HTTP errors
 ```
 
@@ -40,6 +44,8 @@ Delivery is **at least once**. A receiver can accept a request immediately befor
 - Java 21
 - Spring Boot 4.2
 - Spring Security opaque bearer authentication
+- Micrometer, Prometheus, and OpenTelemetry
+- Grafana and Tempo
 - PostgreSQL
 - Flyway
 - Maven
@@ -60,10 +66,11 @@ Generate local security secrets and run the application:
 ```bash
 export WEBHOOKS_API_KEY_PEPPER="$(openssl rand -base64 48)"
 export WEBHOOKS_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export WEBHOOKS_METRICS_TOKEN="$(openssl rand -hex 32)"
 mvn spring-boot:run
 ```
 
-`WEBHOOKS_API_KEY_PEPPER` protects stored API-key hashes and is required. Changing it invalidates existing keys. Keep both values in a secret manager outside local development.
+`WEBHOOKS_API_KEY_PEPPER` protects stored API-key hashes and is required. Changing it invalidates existing keys. `WEBHOOKS_METRICS_TOKEN` protects Prometheus scraping. Keep all three values in a secret manager outside local development.
 
 The database configuration can be overridden with `DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD`.
 
@@ -150,6 +157,48 @@ Cross-project resource IDs return HTTP 404 to avoid revealing whether another pr
 - Project creation requires the separate administrator token.
 - API keys and endpoint signing secrets have separate purposes.
 
+## Observability
+
+The application exports Prometheus metrics, OpenTelemetry traces, and structured JSON logs. Prometheus scraping requires the dedicated metrics bearer token; project and administrator credentials cannot scrape metrics.
+
+Create the local Prometheus token file, set a Grafana password, and start the observability profile:
+
+```bash
+printf '%s' "$WEBHOOKS_METRICS_TOKEN" > observability/prometheus/metrics-token
+export GRAFANA_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+docker compose --profile observability up -d
+```
+
+Local services:
+
+- Grafana: <http://localhost:3000>
+- Prometheus: <http://localhost:9090>
+- OTLP HTTP collector: <http://localhost:4318>
+
+The provisioned **Reliable Webhooks - Delivery Operations** dashboard shows delivery outcomes, success ratio, latency percentiles, retry and failure reasons, queue depth, oldest ready-event age, authentication failures, polling failures, and stale completions. Grafana links to Tempo for trace inspection.
+
+Scrape metrics directly with:
+
+```bash
+curl --header "Authorization: Bearer $WEBHOOKS_METRICS_TOKEN" \
+  http://localhost:8080/actuator/prometheus
+```
+
+Useful metric families include:
+
+- `webhooks_delivery_attempts_total`
+- `webhooks_delivery_attempt_duration_seconds`
+- `webhooks_delivery_queue_depth`
+- `webhooks_delivery_queue_oldest_age_seconds`
+- `webhooks_worker_poll_seconds`
+- `webhooks_authentication_attempts_total`
+
+Metrics use only bounded labels such as outcome, reason, status class, and queue state. Event, endpoint, project, target, and event-type values never become Prometheus labels. Traces may contain event and endpoint IDs as restricted correlation attributes.
+
+JSON logs include stable fields such as `event_id`, `attempt_number`, `delivery_outcome`, `failure_reason`, `http_status`, `trace_id`, and `span_id`. Telemetry excludes payloads, API keys, signing secrets, signatures, idempotency keys, claim tokens, and complete target URLs.
+
+Configure production tracing with `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, sampling with `MANAGEMENT_TRACING_SAMPLING_PROBABILITY`, and environment tagging with `DEPLOYMENT_ENVIRONMENT`. Restrict access to Prometheus, Grafana, Tempo, and the collector in production.
+
 ## Outgoing request contract
 
 The delivery body has this shape:
@@ -210,4 +259,4 @@ The suite includes cryptographic unit tests, API authentication and project-isol
 - Per-project and per-endpoint rate limiting
 - Dead-letter replay controls
 - Audit logs
-- Metrics, traces, and load-test results
+- SLO-based alert rules and load-test results

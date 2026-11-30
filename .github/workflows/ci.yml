@@ -32,5 +32,13 @@ jobs:
           java-version: "21"
           cache: maven
 
+      - name: Validate observability configuration
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci-only-validation-password
+        run: |
+          printf 'ci-metrics-token-that-is-at-least-32-characters' > observability/prometheus/metrics-token
+          docker compose --profile observability config --quiet
+          jq empty observability/grafana/dashboards/webhook-delivery.json
+
       - name: Verify
         run: mvn --batch-mode --no-transfer-progress verify

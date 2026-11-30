@@ -7,6 +7,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -48,7 +50,10 @@ class WebhookHttpClientTest {
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
-        webhookHttpClient = new WebhookHttpClient(client, properties);
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(client);
+        requestFactory.setReadTimeout(properties.getResponseTimeout());
+        RestClient restClient = RestClient.builder().requestFactory(requestFactory).build();
+        webhookHttpClient = new WebhookHttpClient(restClient);
     }
 
     @AfterEach

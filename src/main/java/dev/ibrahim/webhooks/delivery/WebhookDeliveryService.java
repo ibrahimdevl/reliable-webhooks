@@ -1,6 +1,8 @@
 package dev.ibrahim.webhooks.delivery;
 
+import dev.ibrahim.webhooks.observability.WebhookDeliveryTelemetry;
 import dev.ibrahim.webhooks.shared.WebhookTargetValidator;
+import io.micrometer.observation.Observation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -10,13 +12,13 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.net.URI;
+import java.time.Duration;
 import java.time.Instant;
 
 @Service
 public class WebhookDeliveryService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(WebhookDeliveryService.class);
-    private static final int MAXIMUM_ERROR_LENGTH = 1000;
 
     private final DeliveryStore deliveryStore;
     private final WebhookTargetValidator targetValidator;
@@ -25,6 +27,7 @@ public class WebhookDeliveryService {
     private final WebhookHttpClient httpClient;
     private final WebhookRetryPolicy retryPolicy;
     private final DeliveryProperties properties;
+    private final WebhookDeliveryTelemetry telemetry;
 
     public WebhookDeliveryService(
             DeliveryStore deliveryStore,
@@ -33,7 +36,8 @@ public class WebhookDeliveryService {
             WebhookRequestSigner requestSigner,
             WebhookHttpClient httpClient,
             WebhookRetryPolicy retryPolicy,
-            DeliveryProperties properties
+            DeliveryProperties properties,
+            WebhookDeliveryTelemetry telemetry
     ) {
         this.deliveryStore = deliveryStore;
         this.targetValidator = targetValidator;
@@ -42,11 +46,27 @@ public class WebhookDeliveryService {
         this.httpClient = httpClient;
         this.retryPolicy = retryPolicy;
         this.properties = properties;
+        this.telemetry = telemetry;
     }
 
     public void deliver(ClaimedWebhookEvent claim) {
+        WebhookDeliveryTelemetry.Attempt attempt = telemetry.startAttempt(claim);
+        try (Observation.Scope ignored = attempt.openScope()) {
+            deliverObserved(claim, attempt);
+        } catch (RuntimeException exception) {
+            attempt.error(exception);
+            throw exception;
+        } finally {
+            attempt.close();
+        }
+    }
+
+    private void deliverObserved(
+            ClaimedWebhookEvent claim,
+            WebhookDeliveryTelemetry.Attempt attempt
+    ) {
         if (!claim.endpointActive()) {
-            markFailed(claim, null, "Webhook endpoint is inactive");
+            markFailed(claim, null, "INACTIVE_ENDPOINT", "inactive_endpoint", attempt);
             return;
         }
 
@@ -64,76 +84,113 @@ public class WebhookDeliveryService {
             ));
             signature = requestSigner.sign(body, claim.signingSecret(), Instant.now());
         } catch (IllegalArgumentException | IllegalStateException | JacksonException exception) {
-            markFailed(claim, null, safeMessage(exception));
+            LOGGER.atWarn()
+                    .addKeyValue("event_id", claim.eventId())
+                    .addKeyValue("attempt_number", claim.attemptNumber())
+                    .addKeyValue("exception_type", exception.getClass().getName())
+                    .log("Webhook request preparation failed");
+            markFailed(claim, null, "REQUEST_PREPARATION_FAILED", "invalid_request", attempt);
             return;
         }
 
         try {
             WebhookHttpResult result = httpClient.send(target, body, claim, signature);
             if (result.successful()) {
-                if (!deliveryStore.markDelivered(claim, result.statusCode())) {
-                    logStaleClaim(claim);
+                if (deliveryStore.markDelivered(claim, result.statusCode())) {
+                    attempt.complete("succeeded", "none", result.statusCode());
+                    LOGGER.atDebug()
+                            .addKeyValue("event_id", claim.eventId())
+                            .addKeyValue("attempt_number", claim.attemptNumber())
+                            .addKeyValue("http_status", result.statusCode())
+                            .addKeyValue("delivery_outcome", "succeeded")
+                            .log("Webhook delivery succeeded");
+                } else {
+                    staleClaim(claim, "delivered", attempt);
                 }
                 return;
             }
 
-            String error = "Webhook endpoint returned HTTP " + result.statusCode();
+            String errorCode = "HTTP_" + result.statusCode();
             if (result.retryable()) {
-                retryOrFail(claim, result.statusCode(), error);
+                retryOrFail(claim, result.statusCode(), errorCode, "http_retryable", attempt);
             } else {
-                markFailed(claim, result.statusCode(), error);
+                markFailed(claim, result.statusCode(), errorCode, "http_permanent", attempt);
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            LOGGER.info("Webhook delivery interrupted for event {}; its lease will expire", claim.eventId());
+            attempt.complete("incomplete", "interrupted", null);
+            LOGGER.atInfo()
+                    .addKeyValue("event_id", claim.eventId())
+                    .addKeyValue("attempt_number", claim.attemptNumber())
+                    .addKeyValue("delivery_outcome", "incomplete")
+                    .addKeyValue("failure_reason", "interrupted")
+                    .log("Webhook delivery interrupted; lease recovery will retry it");
         } catch (IOException exception) {
-            retryOrFail(claim, null, safeMessage(exception));
+            retryOrFail(claim, null, "HTTP_TRANSPORT_ERROR", "io_error", attempt);
         }
     }
 
-    private void retryOrFail(ClaimedWebhookEvent claim, Integer httpStatus, String error) {
+    private void retryOrFail(
+            ClaimedWebhookEvent claim,
+            Integer httpStatus,
+            String errorCode,
+            String reason,
+            WebhookDeliveryTelemetry.Attempt attempt
+    ) {
         if (claim.attemptNumber() >= properties.getMaximumAttempts()) {
-            markFailed(claim, httpStatus, error + "; maximum attempts reached");
+            markFailed(claim, httpStatus, "MAXIMUM_ATTEMPTS_REACHED", "max_attempts", attempt);
             return;
         }
 
-        boolean updated = deliveryStore.scheduleRetry(
-                claim,
-                httpStatus,
-                truncate(error),
-                retryPolicy.nextDelay(claim.attemptNumber())
-        );
-        if (!updated) {
-            logStaleClaim(claim);
+        Duration delay = retryPolicy.nextDelay(claim.attemptNumber());
+        boolean updated = deliveryStore.scheduleRetry(claim, httpStatus, errorCode, delay);
+        if (updated) {
+            attempt.complete("retry_scheduled", reason, httpStatus);
+            LOGGER.atInfo()
+                    .addKeyValue("event_id", claim.eventId())
+                    .addKeyValue("attempt_number", claim.attemptNumber())
+                    .addKeyValue("http_status", httpStatus)
+                    .addKeyValue("delivery_outcome", "retry_scheduled")
+                    .addKeyValue("failure_reason", reason)
+                    .addKeyValue("retry_delay_ms", delay.toMillis())
+                    .log("Webhook delivery retry scheduled");
+        } else {
+            staleClaim(claim, "retry", attempt);
         }
     }
 
-    private void markFailed(ClaimedWebhookEvent claim, Integer httpStatus, String error) {
-        if (!deliveryStore.markFailed(claim, httpStatus, truncate(error))) {
-            logStaleClaim(claim);
+    private void markFailed(
+            ClaimedWebhookEvent claim,
+            Integer httpStatus,
+            String errorCode,
+            String reason,
+            WebhookDeliveryTelemetry.Attempt attempt
+    ) {
+        if (deliveryStore.markFailed(claim, httpStatus, errorCode)) {
+            attempt.complete("failed", reason, httpStatus);
+            LOGGER.atWarn()
+                    .addKeyValue("event_id", claim.eventId())
+                    .addKeyValue("attempt_number", claim.attemptNumber())
+                    .addKeyValue("http_status", httpStatus)
+                    .addKeyValue("delivery_outcome", "failed")
+                    .addKeyValue("failure_reason", reason)
+                    .log("Webhook delivery permanently failed");
+        } else {
+            staleClaim(claim, "failed", attempt);
         }
     }
 
-    private void logStaleClaim(ClaimedWebhookEvent claim) {
-        LOGGER.warn(
-                "Ignored stale delivery completion for event {} and attempt {}",
-                claim.eventId(),
-                claim.attemptNumber()
-        );
-    }
-
-    private String safeMessage(Exception exception) {
-        String message = exception.getMessage();
-        if (message == null || message.isBlank()) {
-            return exception.getClass().getSimpleName();
-        }
-        return exception.getClass().getSimpleName() + ": " + message;
-    }
-
-    private String truncate(String value) {
-        if (value.length() <= MAXIMUM_ERROR_LENGTH) {
-            return value;
-        }
-        return value.substring(0, MAXIMUM_ERROR_LENGTH);
+    private void staleClaim(
+            ClaimedWebhookEvent claim,
+            String operation,
+            WebhookDeliveryTelemetry.Attempt attempt
+    ) {
+        telemetry.recordStaleCompletion(operation);
+        attempt.complete("incomplete", "stale_claim", null);
+        LOGGER.atWarn()
+                .addKeyValue("event_id", claim.eventId())
+                .addKeyValue("attempt_number", claim.attemptNumber())
+                .addKeyValue("operation", operation)
+                .log("Ignored stale delivery completion");
     }
 }

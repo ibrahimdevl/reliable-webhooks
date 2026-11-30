@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: Reliable Webhooks
+    orgId: 1
+    folder: Reliable Webhooks
+    type: file
+    disableDeletion: true
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

@@ -16,20 +16,51 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      environment: ${DEPLOYMENT_ENVIRONMENT:local}
+    distribution:
+      percentiles-histogram:
+        webhooks.delivery.attempt.duration: true
+        webhooks.worker.poll: true
+  tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:0.1}
+  opentelemetry:
+    resource-attributes:
+      service.name: ${spring.application.name}
+      deployment.environment.name: ${DEPLOYMENT_ENVIRONMENT:local}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      console: logstash
+    json:
+      add:
+        service: ${spring.application.name}
+        environment: ${DEPLOYMENT_ENVIRONMENT:local}
 
 springdoc:
   swagger-ui:
     path: /docs
 
 webhooks:
+  observability:
+    queue-refresh-interval: ${WEBHOOKS_QUEUE_METRICS_REFRESH_INTERVAL:10s}
   api-security:
     pepper: ${WEBHOOKS_API_KEY_PEPPER:}
     admin-token: ${WEBHOOKS_ADMIN_TOKEN:}
+    metrics-token: ${WEBHOOKS_METRICS_TOKEN:}
   security:
     allow-private-targets: ${WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS:false}
   delivery:
