@@ -4,6 +4,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -268,7 +269,7 @@ public class DeliveryStore {
                 .param("status", status)
                 .param("httpStatus", httpStatus)
                 .param("errorMessage", errorMessage)
-                .param("nextAttemptAt", nextAttemptAt)
+                .param("nextAttemptAt", nextAttemptAt == null ? null : Timestamp.from(nextAttemptAt))
                 .param("eventId", claim.eventId())
                 .param("attemptNumber", claim.attemptNumber())
                 .param("claimToken", claim.claimToken())
