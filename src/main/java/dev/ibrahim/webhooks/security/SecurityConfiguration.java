@@ -31,6 +31,7 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/docs", "/docs/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/prometheus").hasRole("METRICS")
                         .requestMatchers(HttpMethod.POST, "/api/v1/projects").hasRole("ADMIN")
                         .requestMatchers("/api/**").hasRole("PROJECT")
                         .anyRequest().denyAll()

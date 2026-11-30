@@ -16,6 +16,8 @@ public class ApiSecurityProperties {
 
     private String adminToken = "";
 
+    private String metricsToken = "";
+
     public String getPepper() {
         return pepper;
     }
@@ -32,8 +34,21 @@ public class ApiSecurityProperties {
         this.adminToken = adminToken;
     }
 
+    public String getMetricsToken() {
+        return metricsToken;
+    }
+
+    public void setMetricsToken(String metricsToken) {
+        this.metricsToken = metricsToken;
+    }
+
     @AssertTrue(message = "admin-token must be empty or contain at least 32 characters")
     public boolean isAdminTokenStrongEnough() {
         return adminToken == null || adminToken.isEmpty() || adminToken.length() >= 32;
+    }
+
+    @AssertTrue(message = "metrics-token must be empty or contain at least 32 characters")
+    public boolean isMetricsTokenStrongEnough() {
+        return metricsToken == null || metricsToken.isEmpty() || metricsToken.length() >= 32;
     }
 }

@@ -3,4 +3,5 @@ target/
 .vscode/
 *.iml
 .env
+observability/prometheus/metrics-token
 .DS_Store
