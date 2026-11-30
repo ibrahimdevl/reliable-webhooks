@@ -35,6 +35,24 @@ public class WebhookEvent {
     @Column(nullable = false, length = 32)
     private WebhookEventStatus status;
 
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount;
+
+    @Column(name = "next_attempt_at", nullable = false)
+    private Instant nextAttemptAt;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
+    @Column(name = "claim_token")
+    private UUID claimToken;
+
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
+
+    @Column(name = "last_error", length = 1000)
+    private String lastError;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -47,11 +65,14 @@ public class WebhookEvent {
         this.eventType = eventType;
         this.payload = new LinkedHashMap<>(payload);
         this.status = WebhookEventStatus.PENDING;
+        this.attemptCount = 0;
+        this.nextAttemptAt = createdAt;
         this.createdAt = createdAt;
     }
 
     public static WebhookEvent create(UUID endpointId, String eventType, Map<String, Object> payload) {
-        return new WebhookEvent(UUID.randomUUID(), endpointId, eventType, payload, Instant.now());
+        Instant now = Instant.now();
+        return new WebhookEvent(UUID.randomUUID(), endpointId, eventType, payload, now);
     }
 
     public UUID getId() {
@@ -72,6 +93,22 @@ public class WebhookEvent {
 
     public WebhookEventStatus getStatus() {
         return status;
+    }
+
+    public int getAttemptCount() {
+        return attemptCount;
+    }
+
+    public Instant getNextAttemptAt() {
+        return nextAttemptAt;
+    }
+
+    public Instant getDeliveredAt() {
+        return deliveredAt;
+    }
+
+    public String getLastError() {
+        return lastError;
     }
 
     public Instant getCreatedAt() {

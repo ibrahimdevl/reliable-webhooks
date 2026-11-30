@@ -2,28 +2,34 @@
 
 A Java and Spring Boot service for registering webhook endpoints and delivering events reliably.
 
-## Current milestone
+## Features
 
 - Register webhook endpoints with generated signing secrets
 - Accept and persist webhook events
-- Inspect accepted events
+- Claim due events safely across multiple application instances
+- Deliver events asynchronously over HTTP
+- Sign outgoing requests with HMAC-SHA256
+- Retry transient failures with exponential backoff and jitter
+- Recover work when a worker lease expires
+- Inspect event state and delivery-attempt history
 - Manage the PostgreSQL schema with Flyway
 - Expose OpenAPI documentation and health endpoints
 
-The asynchronous delivery worker, retries, and delivery history will follow in the next milestone.
-
 ## Architecture
 
-The project starts as a modular monolith organized by feature:
+The project is a modular monolith organized by feature:
 
 ```text
 src/main/java/dev/ibrahim/webhooks
 ├── endpoint     # Webhook endpoint registration
 ├── event        # Event publishing and inspection
-└── shared       # Shared HTTP error handling
+├── delivery     # Claiming, HTTP delivery, signatures, retries, and history
+└── shared       # Shared validation, configuration, and HTTP errors
 ```
 
-PostgreSQL is initially both the system of record and the source of pending work. A message broker will only be introduced when delivery requirements justify it.
+PostgreSQL is both the system of record and the durable work queue. Workers claim due rows with `FOR UPDATE SKIP LOCKED`, commit the claim, and then perform network I/O without holding database locks. Claim tokens prevent a stale worker from overwriting a newer result after its lease expires.
+
+Delivery is **at least once**. A receiver can accept a request immediately before the sender crashes, so receivers should deduplicate requests using the stable `X-Webhook-Id` value.
 
 ## Technology
 
@@ -55,6 +61,14 @@ OpenAPI UI: <http://localhost:8080/docs>
 
 Health endpoint: <http://localhost:8080/actuator/health>
 
+Private, loopback, link-local, and multicast webhook targets are rejected by default. For local development only, permit a receiver on a private address with:
+
+```bash
+WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS=true mvn spring-boot:run
+```
+
+Production deployments should also enforce outbound network restrictions at the infrastructure layer.
+
 ## API walkthrough
 
 Register an endpoint:
@@ -68,7 +82,7 @@ curl --request POST http://localhost:8080/api/v1/endpoints \
   }'
 ```
 
-The response contains a generated `signingSecret`. Store it securely because outgoing webhook requests will use it to create HMAC signatures.
+The response contains a generated `signingSecret`. Store it securely because it is required to verify outgoing webhook signatures.
 
 Publish an event using the endpoint ID:
 
@@ -85,20 +99,61 @@ curl --request POST http://localhost:8080/api/v1/events \
   }'
 ```
 
-Inspect an accepted event:
+Inspect the event and its delivery attempts:
 
 ```bash
 curl http://localhost:8080/api/v1/events/REPLACE_WITH_EVENT_ID
+curl http://localhost:8080/api/v1/events/REPLACE_WITH_EVENT_ID/deliveries
 ```
 
-New events currently remain in the `PENDING` state. The next milestone will claim and deliver them asynchronously.
+## Outgoing request contract
+
+The delivery body has this shape:
+
+```json
+{
+  "id": "EVENT_ID",
+  "type": "order.created",
+  "createdAt": "2026-11-30T08:00:00Z",
+  "data": {
+    "orderId": "ORD-123",
+    "amount": 49.99
+  }
+}
+```
+
+Each request includes:
+
+```text
+X-Webhook-Id: EVENT_ID
+X-Webhook-Event: order.created
+X-Webhook-Timestamp: UNIX_SECONDS
+X-Webhook-Signature: sha256=HEX_DIGEST
+```
+
+To verify a request:
+
+1. Decode the endpoint secret with Base64 URL decoding.
+2. Build the signed bytes as the UTF-8 timestamp, a period, and the exact request-body bytes.
+3. Calculate HMAC-SHA256 with the decoded secret.
+4. Compare the hexadecimal digest with `X-Webhook-Signature` using a constant-time comparison.
+5. Reject timestamps outside the receiver's allowed replay window.
+
+## Retry behavior
+
+- HTTP `2xx`: delivered
+- HTTP `408`, `429`, and `5xx`: retried
+- Other HTTP responses: permanently failed
+- Connection errors and timeouts: retried
+- Default maximum: 5 attempts
+- Default backoff: 5 seconds, doubling up to 5 minutes, with 20% jitter
+
+Delivery settings are configurable under `webhooks.delivery` or through the environment variables documented in `application.yaml`.
 
 ## Roadmap
 
-- Database-backed delivery worker
-- HMAC-signed HTTP requests
-- Retry scheduling with exponential backoff and jitter
-- Delivery-attempt history
-- Idempotency keys
-- Rate limiting and dead-letter handling
+- Idempotency keys for event publication
+- Endpoint secret rotation
+- Per-endpoint rate limiting
+- Dead-letter replay controls
 - Metrics, traces, and load-test results

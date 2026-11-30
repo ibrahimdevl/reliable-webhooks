@@ -3,14 +3,13 @@ package dev.ibrahim.webhooks.endpoint;
 import dev.ibrahim.webhooks.endpoint.dto.CreateWebhookEndpointRequest;
 import dev.ibrahim.webhooks.endpoint.dto.WebhookEndpointResponse;
 import dev.ibrahim.webhooks.shared.ResourceNotFoundException;
+import dev.ibrahim.webhooks.shared.WebhookTargetValidator;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -19,17 +18,22 @@ public class WebhookEndpointService {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final WebhookEndpointRepository repository;
+    private final WebhookTargetValidator targetValidator;
 
-    public WebhookEndpointService(WebhookEndpointRepository repository) {
+    public WebhookEndpointService(
+            WebhookEndpointRepository repository,
+            WebhookTargetValidator targetValidator
+    ) {
         this.repository = repository;
+        this.targetValidator = targetValidator;
     }
 
     @Transactional
     public WebhookEndpointResponse create(CreateWebhookEndpointRequest request) {
-        String normalizedUrl = validateAndNormalizeUrl(request.targetUrl());
+        URI targetUri = targetValidator.validateAndNormalize(request.targetUrl());
         WebhookEndpoint endpoint = WebhookEndpoint.create(
                 request.name().trim(),
-                normalizedUrl,
+                targetUri.toASCIIString(),
                 generateSigningSecret()
         );
         return WebhookEndpointResponse.from(repository.save(endpoint));
@@ -41,22 +45,6 @@ public class WebhookEndpointService {
                 .orElseThrow(() -> new ResourceNotFoundException("Webhook endpoint", endpointId));
         if (!endpoint.isActive()) {
             throw new IllegalArgumentException("Webhook endpoint is inactive");
-        }
-    }
-
-    private String validateAndNormalizeUrl(String value) {
-        try {
-            URI uri = new URI(value.trim()).normalize();
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-            if (!(scheme.equals("http") || scheme.equals("https")) || uri.getHost() == null) {
-                throw new IllegalArgumentException("targetUrl must be an absolute HTTP or HTTPS URL");
-            }
-            if (uri.getUserInfo() != null) {
-                throw new IllegalArgumentException("targetUrl must not contain user information");
-            }
-            return uri.toASCIIString();
-        } catch (URISyntaxException exception) {
-            throw new IllegalArgumentException("targetUrl must be a valid URL");
         }
     }
 
