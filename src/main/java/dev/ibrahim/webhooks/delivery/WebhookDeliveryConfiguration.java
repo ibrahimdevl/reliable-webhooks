@@ -14,7 +14,7 @@ import java.net.http.HttpClient;
 public class WebhookDeliveryConfiguration {
 
     @Bean
-    HttpClient webhookHttpClient(DeliveryProperties properties) {
+    HttpClient webhookJdkHttpClient(DeliveryProperties properties) {
         return HttpClient.newBuilder()
                 .connectTimeout(properties.getConnectTimeout())
                 .followRedirects(HttpClient.Redirect.NEVER)
