@@ -13,6 +13,10 @@ public record WebhookEventResponse(
         String eventType,
         Map<String, Object> payload,
         WebhookEventStatus status,
+        int attemptCount,
+        Instant nextAttemptAt,
+        Instant deliveredAt,
+        String lastError,
         Instant createdAt
 ) {
     public static WebhookEventResponse from(WebhookEvent event) {
@@ -22,6 +26,10 @@ public record WebhookEventResponse(
                 event.getEventType(),
                 event.getPayload(),
                 event.getStatus(),
+                event.getAttemptCount(),
+                event.getNextAttemptAt(),
+                event.getDeliveredAt(),
+                event.getLastError(),
                 event.getCreatedAt()
         );
     }

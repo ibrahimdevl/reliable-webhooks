@@ -25,3 +25,18 @@ management:
 springdoc:
   swagger-ui:
     path: /docs
+
+webhooks:
+  security:
+    allow-private-targets: ${WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS:false}
+  delivery:
+    enabled: ${WEBHOOKS_DELIVERY_ENABLED:true}
+    poll-interval: ${WEBHOOKS_DELIVERY_POLL_INTERVAL:1s}
+    batch-size: ${WEBHOOKS_DELIVERY_BATCH_SIZE:5}
+    lease-duration: ${WEBHOOKS_DELIVERY_LEASE_DURATION:1m}
+    connect-timeout: ${WEBHOOKS_DELIVERY_CONNECT_TIMEOUT:3s}
+    response-timeout: ${WEBHOOKS_DELIVERY_RESPONSE_TIMEOUT:5s}
+    maximum-attempts: ${WEBHOOKS_DELIVERY_MAXIMUM_ATTEMPTS:5}
+    initial-backoff: ${WEBHOOKS_DELIVERY_INITIAL_BACKOFF:5s}
+    maximum-backoff: ${WEBHOOKS_DELIVERY_MAXIMUM_BACKOFF:5m}
+    jitter-factor: ${WEBHOOKS_DELIVERY_JITTER_FACTOR:0.2}
