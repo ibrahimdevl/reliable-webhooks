@@ -1,5 +1,6 @@
 package dev.ibrahim.webhooks.shared;
 
+import dev.ibrahim.webhooks.event.IdempotencyConflictException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -22,6 +23,14 @@ public class ApiExceptionHandler {
             HttpServletRequest request
     ) {
         return problem(HttpStatus.NOT_FOUND, exception.getMessage(), request);
+    }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    public ResponseEntity<ProblemDetail> handleIdempotencyConflict(
+            IdempotencyConflictException exception,
+            HttpServletRequest request
+    ) {
+        return problem(HttpStatus.CONFLICT, exception.getMessage(), request);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

@@ -24,11 +24,11 @@ public class DeliveryAttemptService {
     }
 
     @Transactional(readOnly = true)
-    public List<DeliveryAttemptResponse> getForEvent(UUID eventId) {
-        if (!eventRepository.existsById(eventId)) {
+    public List<DeliveryAttemptResponse> getForEvent(UUID projectId, UUID eventId) {
+        if (!eventRepository.existsByIdAndProjectId(eventId, projectId)) {
             throw new ResourceNotFoundException("Webhook event", eventId);
         }
-        return attemptRepository.findByEventIdOrderByAttemptNumberAsc(eventId).stream()
+        return attemptRepository.findForProjectEvent(projectId, eventId).stream()
                 .map(DeliveryAttemptResponse::from)
                 .toList();
     }

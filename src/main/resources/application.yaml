@@ -27,6 +27,9 @@ springdoc:
     path: /docs
 
 webhooks:
+  api-security:
+    pepper: ${WEBHOOKS_API_KEY_PEPPER:}
+    admin-token: ${WEBHOOKS_ADMIN_TOKEN:}
   security:
     allow-private-targets: ${WEBHOOKS_SECURITY_ALLOW_PRIVATE_TARGETS:false}
   delivery:

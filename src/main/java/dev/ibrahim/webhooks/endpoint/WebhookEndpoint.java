@@ -15,6 +15,9 @@ public class WebhookEndpoint {
     @Id
     private UUID id;
 
+    @Column(name = "project_id", nullable = false)
+    private UUID projectId;
+
     @Column(nullable = false, length = 100)
     private String name;
 
@@ -33,8 +36,16 @@ public class WebhookEndpoint {
     protected WebhookEndpoint() {
     }
 
-    private WebhookEndpoint(UUID id, String name, String targetUrl, String signingSecret, Instant createdAt) {
+    private WebhookEndpoint(
+            UUID id,
+            UUID projectId,
+            String name,
+            String targetUrl,
+            String signingSecret,
+            Instant createdAt
+    ) {
         this.id = id;
+        this.projectId = projectId;
         this.name = name;
         this.targetUrl = targetUrl;
         this.signingSecret = signingSecret;
@@ -42,12 +53,28 @@ public class WebhookEndpoint {
         this.createdAt = createdAt;
     }
 
-    public static WebhookEndpoint create(String name, String targetUrl, String signingSecret) {
-        return new WebhookEndpoint(UUID.randomUUID(), name, targetUrl, signingSecret, Instant.now());
+    public static WebhookEndpoint create(
+            UUID projectId,
+            String name,
+            String targetUrl,
+            String signingSecret
+    ) {
+        return new WebhookEndpoint(
+                UUID.randomUUID(),
+                projectId,
+                name,
+                targetUrl,
+                signingSecret,
+                Instant.now()
+        );
     }
 
     public UUID getId() {
         return id;
+    }
+
+    public UUID getProjectId() {
+        return projectId;
     }
 
     public String getName() {

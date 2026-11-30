@@ -27,7 +27,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(properties = "webhooks.delivery.enabled=false")
+@SpringBootTest(properties = {
+        "webhooks.delivery.enabled=false",
+        "webhooks.api-security.pepper=test-pepper-that-is-at-least-32-characters"
+})
 @Testcontainers(disabledWithoutDocker = true)
 class DeliveryStoreIntegrationTest {
 
@@ -227,9 +230,10 @@ class DeliveryStoreIntegrationTest {
         UUID eventId = UUID.randomUUID();
         jdbcClient.sql("""
                         INSERT INTO webhook_endpoints (
-                            id, name, target_url, signing_secret, active, created_at
+                            id, project_id, name, target_url, signing_secret, active, created_at
                         ) VALUES (
-                            :id, 'Test endpoint', 'https://example.com/webhook',
+                            :id, '00000000-0000-0000-0000-000000000001',
+                            'Test endpoint', 'https://example.com/webhook',
                             'c2VjcmV0LWtleQ', true, CURRENT_TIMESTAMP
                         )
                         """)
@@ -237,10 +241,11 @@ class DeliveryStoreIntegrationTest {
                 .update();
         jdbcClient.sql("""
                         INSERT INTO webhook_events (
-                            id, endpoint_id, event_type, payload, status, created_at,
+                            id, project_id, endpoint_id, event_type, payload, status, created_at,
                             attempt_count, next_attempt_at
                         ) VALUES (
-                            :id, :endpointId, 'order.created', CAST(:payload AS jsonb),
+                            :id, '00000000-0000-0000-0000-000000000001', :endpointId,
+                            'order.created', CAST(:payload AS jsonb),
                             'PENDING', CURRENT_TIMESTAMP, 0, CURRENT_TIMESTAMP
                         )
                         """)
