@@ -15,9 +15,9 @@ concurrency:
 
 jobs:
   verify:
-    name: Maven verify
+    name: Verify, scan, and smoke test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Check out repository
@@ -32,13 +32,39 @@ jobs:
           java-version: "21"
           cache: maven
 
-      - name: Validate observability configuration
+      - name: Validate configuration
         env:
+          POSTGRES_PASSWORD: ci-database-password
+          WEBHOOKS_API_KEY_PEPPER: ci-api-key-pepper-that-is-at-least-32-characters
+          WEBHOOKS_ADMIN_TOKEN: ci-admin-token-that-is-at-least-32-characters
+          WEBHOOKS_METRICS_TOKEN: ci-metrics-token-that-is-at-least-32-characters
           GRAFANA_ADMIN_PASSWORD: ci-only-validation-password
         run: |
-          printf 'ci-metrics-token-that-is-at-least-32-characters' > observability/prometheus/metrics-token
-          docker compose --profile observability config --quiet
+          printf '%s' "$WEBHOOKS_METRICS_TOKEN" > observability/prometheus/metrics-token
+          docker compose --profile demo --profile observability config --quiet
           jq empty observability/grafana/dashboards/webhook-delivery.json
+          jq empty postman/reliable-webhooks.postman_collection.json
+          bash -n scripts/demo.sh scripts/smoke-test.sh scripts/cleanup-demo.sh
+          python -m py_compile demo/receiver.py
 
-      - name: Verify
+      - name: Verify Java project
         run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Build application image
+        run: |
+          docker build \
+            --build-arg VERSION=ci \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --tag reliable-webhooks:ci .
+          test "$(docker image inspect reliable-webhooks:ci --format '{{.Config.User}}')" = "10001:10001"
+
+      - name: Scan application image
+        run: |
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.76.2 image \
+            --exit-code 1 --ignore-unfixed --severity CRITICAL \
+            reliable-webhooks:ci
+
+      - name: Run containerized smoke test
+        run: ./scripts/demo.sh --ci --image reliable-webhooks:ci

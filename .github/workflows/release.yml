@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, scan, smoke, and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      IMAGE_NAME: ghcr.io/ibrahimdevl/reliable-webhooks
+      TRIVY_IMAGE: aquasec/trivy:0.76.2
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Validate release tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must use stable semantic versioning, for example v0.1.0" >&2
+            exit 1
+          fi
+          git fetch origin master
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || {
+            echo "Release tag must point to a commit reachable from master" >&2
+            exit 1
+          }
+
+      - name: Verify source
+        run: mvn --batch-mode --no-transfer-progress verify
+
+      - name: Build candidate image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker build --pull \
+            --build-arg VERSION="$version" \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --tag "$IMAGE_NAME:$version" .
+          test "$(docker image inspect "$IMAGE_NAME:$version" --format '{{.Config.User}}')" = "10001:10001"
+
+      - name: Scan candidate image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$PWD:/work" \
+            "$TRIVY_IMAGE" image \
+            --exit-code 1 --ignore-unfixed --severity CRITICAL \
+            "$IMAGE_NAME:$version"
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$PWD:/work" \
+            "$TRIVY_IMAGE" image \
+            --format json --output /work/trivy-report.json \
+            "$IMAGE_NAME:$version"
+          docker run --rm \
+            --volume /var/run/docker.sock:/var/run/docker.sock \
+            --volume "$PWD:/work" \
+            "$TRIVY_IMAGE" image \
+            --format cyclonedx --output /work/image-sbom.cdx.json \
+            "$IMAGE_NAME:$version"
+
+      - name: Smoke test candidate image
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          ./scripts/demo.sh --ci --image "$IMAGE_NAME:$version"
+
+      - name: Publish image tags
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          minor="${version%.*}"
+          short_sha="${GITHUB_SHA:0:12}"
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "$version" "$minor" "sha-$short_sha" latest; do
+            if [[ "$tag" != "$version" ]]; then
+              docker tag "$IMAGE_NAME:$version" "$IMAGE_NAME:$tag"
+            fi
+            docker push "$IMAGE_NAME:$tag"
+          done
+          manifest_hash=$(docker buildx imagetools inspect --raw "$IMAGE_NAME:$version" | sha256sum | cut -d' ' -f1)
+          printf 'sha256:%s\n' "$manifest_hash" > image-digest.txt
+          sha256sum trivy-report.json image-sbom.cdx.json image-digest.txt > checksums.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            trivy-report.json image-sbom.cdx.json image-digest.txt checksums.txt \
+            --verify-tag \
+            --title "Reliable Webhooks $GITHUB_REF_NAME" \
+            --generate-notes

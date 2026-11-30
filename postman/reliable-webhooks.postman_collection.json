@@ -1,0 +1,121 @@
+{
+  "info": {
+    "_postman_id": "936b2e93-c94b-4d23-aabf-f77c73fa3df8",
+    "name": "Reliable Webhooks",
+    "description": "Provision a project, create an endpoint, publish and replay an event, and inspect delivery state.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {"key": "baseUrl", "value": "http://localhost:8080"},
+    {"key": "receiverUrl", "value": "http://demo-receiver:8090/webhooks"},
+    {"key": "receiverControlUrl", "value": "http://localhost:8090"},
+    {"key": "adminToken", "value": ""},
+    {"key": "metricsToken", "value": ""},
+    {"key": "apiKey", "value": ""},
+    {"key": "projectId", "value": ""},
+    {"key": "endpointId", "value": ""},
+    {"key": "signingSecret", "value": ""},
+    {"key": "eventId", "value": ""},
+    {"key": "idempotencyKey", "value": "postman-order-ORD-123"}
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {"method": "GET", "url": "{{baseUrl}}/actuator/health/readiness"},
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('readiness is UP', () => {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json().status).to.eql('UP');", "});"]}}]
+    },
+    {
+      "name": "Provision project",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{adminToken}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {"mode": "raw", "raw": "{\n  \"name\": \"Postman demo\",\n  \"apiKeyName\": \"Postman key\"\n}"},
+        "url": "{{baseUrl}}/api/v1/projects"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('project is provisioned', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.collectionVariables.set('projectId', body.projectId);", "pm.collectionVariables.set('apiKey', body.apiKey);"]}}]
+    },
+    {
+      "name": "Create endpoint",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{apiKey}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {"mode": "raw", "raw": "{\n  \"name\": \"Postman receiver\",\n  \"targetUrl\": \"{{receiverUrl}}\"\n}"},
+        "url": "{{baseUrl}}/api/v1/endpoints"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('endpoint is created', () => pm.response.to.have.status(201));", "const body = pm.response.json();", "pm.collectionVariables.set('endpointId', body.id);", "pm.collectionVariables.set('signingSecret', body.signingSecret);"]}}]
+    },
+    {
+      "name": "Configure demo receiver",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {"mode": "raw", "raw": "{\n  \"signingSecret\": \"{{signingSecret}}\"\n}"},
+        "url": "{{receiverControlUrl}}/configure"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('receiver is configured', () => pm.response.to.have.status(204));"]}}]
+    },
+    {
+      "name": "Publish event",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{apiKey}}"},
+          {"key": "Idempotency-Key", "value": "{{idempotencyKey}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {"mode": "raw", "raw": "{\n  \"endpointId\": \"{{endpointId}}\",\n  \"eventType\": \"order.created\",\n  \"payload\": {\"orderId\": \"ORD-123\", \"amount\": 49.99}\n}"},
+        "url": "{{baseUrl}}/api/v1/events"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('event is accepted', () => pm.response.to.have.status(202));", "pm.test('event is not a replay', () => pm.expect(pm.response.headers.get('Idempotency-Replayed')).to.eql('false'));", "pm.collectionVariables.set('eventId', pm.response.json().id);"]}}]
+    },
+    {
+      "name": "Replay identical event",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{apiKey}}"},
+          {"key": "Idempotency-Key", "value": "{{idempotencyKey}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {"mode": "raw", "raw": "{\n  \"endpointId\": \"{{endpointId}}\",\n  \"eventType\": \"order.created\",\n  \"payload\": {\"orderId\": \"ORD-123\", \"amount\": 49.99}\n}"},
+        "url": "{{baseUrl}}/api/v1/events"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('replay returns original event', () => {", "  pm.response.to.have.status(202);", "  pm.expect(pm.response.headers.get('Idempotency-Replayed')).to.eql('true');", "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('eventId'));", "});"]}}]
+    },
+    {
+      "name": "Conflicting replay",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key": "Authorization", "value": "Bearer {{apiKey}}"},
+          {"key": "Idempotency-Key", "value": "{{idempotencyKey}}"},
+          {"key": "Content-Type", "value": "application/json"}
+        ],
+        "body": {"mode": "raw", "raw": "{\n  \"endpointId\": \"{{endpointId}}\",\n  \"eventType\": \"order.created\",\n  \"payload\": {\"orderId\": \"ORD-DIFFERENT\"}\n}"},
+        "url": "{{baseUrl}}/api/v1/events"
+      },
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('conflicting replay is rejected', () => pm.response.to.have.status(409));"]}}]
+    },
+    {
+      "name": "Get event",
+      "request": {"method": "GET", "header": [{"key": "Authorization", "value": "Bearer {{apiKey}}"}], "url": "{{baseUrl}}/api/v1/events/{{eventId}}"},
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('event is visible', () => pm.response.to.have.status(200));"]}}]
+    },
+    {
+      "name": "Get delivery attempts",
+      "request": {"method": "GET", "header": [{"key": "Authorization", "value": "Bearer {{apiKey}}"}], "url": "{{baseUrl}}/api/v1/events/{{eventId}}/deliveries"},
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('delivery history is visible', () => {", "  pm.response.to.have.status(200);", "  pm.expect(pm.response.json()).to.be.an('array');", "});"]}}]
+    },
+    {
+      "name": "Prometheus metrics",
+      "request": {"method": "GET", "header": [{"key": "Authorization", "value": "Bearer {{metricsToken}}"}], "url": "{{baseUrl}}/actuator/prometheus"},
+      "event": [{"listen": "test", "script": {"exec": ["pm.test('metrics are protected and available', () => pm.response.to.have.status(200));"]}}]
+    }
+  ]
+}

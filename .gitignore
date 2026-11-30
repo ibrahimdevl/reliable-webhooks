@@ -1,7 +1,10 @@
 target/
+.demo/
 .idea/
 .vscode/
 *.iml
+*.pyc
+__pycache__/
 .env
 observability/prometheus/metrics-token
 .DS_Store
