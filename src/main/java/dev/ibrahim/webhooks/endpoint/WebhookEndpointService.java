@@ -29,9 +29,10 @@ public class WebhookEndpointService {
     }
 
     @Transactional
-    public WebhookEndpointResponse create(CreateWebhookEndpointRequest request) {
+    public WebhookEndpointResponse create(UUID projectId, CreateWebhookEndpointRequest request) {
         URI targetUri = targetValidator.validateAndNormalize(request.targetUrl());
         WebhookEndpoint endpoint = WebhookEndpoint.create(
+                projectId,
                 request.name().trim(),
                 targetUri.toASCIIString(),
                 generateSigningSecret()
@@ -40,8 +41,8 @@ public class WebhookEndpointService {
     }
 
     @Transactional(readOnly = true)
-    public void requireActive(UUID endpointId) {
-        WebhookEndpoint endpoint = repository.findById(endpointId)
+    public void requireActive(UUID projectId, UUID endpointId) {
+        WebhookEndpoint endpoint = repository.findByIdAndProjectId(endpointId, projectId)
                 .orElseThrow(() -> new ResourceNotFoundException("Webhook endpoint", endpointId));
         if (!endpoint.isActive()) {
             throw new IllegalArgumentException("Webhook endpoint is inactive");
